@@ -1,0 +1,21 @@
+{
+  "snapshotFormat": 1,
+  "codexVersion": "0.149.0",
+  "generator": "codex app-server generate-json-schema",
+  "fileCount": 291,
+  "aggregateSha256": "7470034c9bcb263d7a72cc2ec991fdcb3ae06cdf5e6ef4743310df01782b6897",
+  "criticalFiles": {
+    "ClientNotification.json": "706cf248d75027c84a3c63348d0ed507182e8eba40069dd17541793de029145a",
+    "ClientRequest.json": "1024db9d23b156e04b020a5d101982841dab158b84ecc9ecec399ab119ac9a1f",
+    "ServerNotification.json": "be5e648ebf969cba14befd535a20463befb0ea99ae03a923471547b7f473161e",
+    "ServerRequest.json": "e5ae9078cddac333262ae392fe25558d6054b77e4beb00784b77cf606849d063",
+    "v1/InitializeParams.json": "6f0094be9a65242ec779a40794cbd4fdfa32fca1e45084a16adfb50501d33ea2",
+    "v1/InitializeResponse.json": "62ad689c2cb6379913c1d72749cfd8de5089d35760214123518eb92eef11acc9",
+    "v2/ThreadStartParams.json": "792e2f32e37cece971bd616664ea2053741acbed4e9c92e9d1766427718f2ecd",
+    "v2/ThreadStartResponse.json": "32eab3f0db9424a22153150dedb13b9ba489681ba0e88a8862c3ee10d9c38a04",
+    "v2/TurnInterruptParams.json": "6dff382dae73d1dbc58406ed045605f647e7a49660e2540fbd2c6c24d60c5f2b",
+    "v2/TurnInterruptResponse.json": "531de6be06fe979b5963f249bab82498a175e614bf65ac12fb2e849dfe60bcf1",
+    "v2/TurnStartParams.json": "ff2e7e0796fbe2ad99e5ec7d489cc8c8630b75f2ab8f17857711107587e3197d",
+    "v2/TurnStartResponse.json": "1203962cc16ebf6e1474935a979e07bb054afb9b47060cafb5f4674e56a589d2"
+  }
+}
