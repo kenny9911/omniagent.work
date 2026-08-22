@@ -9,17 +9,17 @@ const identifierSchema = z
 
 const nonEmptyTrimmedString = (maximum: number) => z.string().trim().min(1).max(maximum);
 
-const stringListSchema = z.array(nonEmptyTrimmedString(160)).max(50).default([]);
+const stringListSchema = (maximum: number) => z.array(nonEmptyTrimmedString(maximum)).max(50).default([]);
 
 export const projectBriefSchema = z.object({
   problem: z.string().trim().max(2_000).default(""),
-  audience: stringListSchema,
-  outcomes: stringListSchema,
-  scope: stringListSchema,
-  nonGoals: stringListSchema,
-  constraints: stringListSchema,
-  successMetrics: stringListSchema,
-  assumptions: stringListSchema,
+  audience: stringListSchema(160),
+  outcomes: stringListSchema(500),
+  scope: stringListSchema(500),
+  nonGoals: stringListSchema(500),
+  constraints: stringListSchema(500),
+  successMetrics: stringListSchema(500),
+  assumptions: stringListSchema(2_000),
   approvalPolicy: z.string().trim().max(2_000).default(""),
 });
 
@@ -50,6 +50,7 @@ export const workflowInputSchema = z.object({
   status: z.enum(["draft", "active", "archived"]).default("draft"),
   version: z.number().int().min(1).max(1_000_000).default(1),
   trigger: z.enum(["manual", "schedule", "webhook"]).default("manual"),
+  acceptanceTests: z.array(nonEmptyTrimmedString(500)).max(50).default([]),
   steps: z.array(workflowStepInputSchema).min(1).max(100),
 });
 

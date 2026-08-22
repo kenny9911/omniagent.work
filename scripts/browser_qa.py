@@ -8,7 +8,7 @@ import json
 import os
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 
 BASE_URL = os.environ.get("OMNIAGENT_QA_URL", "http://127.0.0.1:3107")
@@ -50,6 +50,7 @@ with sync_playwright() as playwright:
     page.wait_for_url("**/en/app", timeout=20_000)
     page.wait_for_load_state("networkidle")
     require(page.locator(".app-sidebar").is_visible(), "Authenticated workspace did not load")
+    require("Live" not in page.locator(".sidebar-runtime").inner_text(), "Pinned runtime version was presented as live health")
 
     response = page.goto(f"{BASE_URL}/en", wait_until="networkidle")
     require(response is not None and response.ok, "English marketing page did not load")
@@ -82,24 +83,34 @@ with sync_playwright() as playwright:
     page.locator(".form-success").wait_for(timeout=15_000)
     page.locator(".builder-actions-right .button-dark").click()
     page.locator(".builder-actions-right .button-dark").click()
-    require(page.locator(".builder-main select").count() >= 2, "Deployment controls are missing")
+    require(page.locator(".builder-main select").count() >= 1, "Sandbox trigger control is missing")
     page.locator(".builder-actions-right .button-acid").click()
-    page.wait_for_url("**/en/app/projects/**", timeout=20_000)
+    try:
+        page.wait_for_url("**/en/app/projects/**", timeout=20_000)
+    except PlaywrightTimeoutError as caught:
+        builder_error = page.locator(".form-error").inner_text() if page.locator(".form-error").count() else "no rendered error"
+        raise AssertionError(f"Builder did not create the project: {builder_error}") from caught
     page.wait_for_load_state("networkidle")
     require(page.locator(".project-hero h1").inner_text().strip() != "", "Created project title is missing")
+    page.get_by_role("tab", name="Overview").click()
     require(page.locator(".agent-card").count() >= 3, "Generated agent team is incomplete")
+    require("not connected" in page.locator(".agent-card").first.inner_text().lower(), "Requested capabilities were presented as connected tools")
     page.screenshot(path=str(ARTIFACTS / "project-overview.png"), full_page=False)
 
+    page.get_by_role("tab", name="Plan").click()
+    require("no automatic pass/fail" in page.locator(".dashboard-grid").inner_text().lower(), "Acceptance criteria were presented as executed tests")
+
     page.get_by_role("tab", name="Runs").click()
-    page.locator("#run-input").wait_for()
-    page.locator(".panel .button-acid").click()
     page.locator(".run-console").wait_for(timeout=20_000)
+    require(page.locator("#run-input").count() == 0, "Builder did not queue the promised sandbox run")
     require(page.locator(".run-event").count() > 0, "Run did not produce observable events")
-    page.locator(".approval-detail, .run-summary .status-success").first.wait_for(timeout=30_000)
-    approval = page.locator(".approval-detail .button-acid")
-    if approval.count() == 1 and approval.is_visible():
-        approval.click()
-        page.locator(".run-summary .status-success").wait_for(timeout=20_000)
+    page.locator(".approval-detail").wait_for(timeout=30_000)
+    require("prepared artifact" in page.locator(".approval-preview").inner_text().lower(), "Artifact review did not render the prepared artifact")
+    page.get_by_role("button", name="Accept artifact").click()
+    page.locator(".run-summary .status-success").wait_for(timeout=20_000)
+    run_summary = " ".join(page.locator(".run-summary").all_inner_texts())
+    require("Runtime" in run_summary and "mock" in run_summary, "Run runtime was mislabeled or missing")
+    require("Sandbox passed" not in run_summary, "Sandbox mode was presented as an unmeasured pass result")
     page.screenshot(path=str(ARTIFACTS / "run-console.png"), full_page=False)
 
     page.goto(f"{BASE_URL}/en/app/settings", wait_until="networkidle")
@@ -110,6 +121,14 @@ with sync_playwright() as playwright:
     page.locator(".modal-actions .button-acid").click()
     page.locator(".provider-grid").wait_for(timeout=20_000)
     require("sk-browser-test-secret" not in page.locator(".provider-card").inner_text(), "Provider secret was rendered back to the browser")
+    require("Connectivity not tested" in page.locator(".provider-card").inner_text(), "Saved provider was presented as verified")
+
+    page.goto(f"{BASE_URL}/en/app/team", wait_until="networkidle")
+    page.locator(".page-head .button-acid").click()
+    page.locator("#invite-email").fill("invitee.browser.qa@example.test")
+    page.locator(".modal-actions .button-acid").click()
+    page.locator(".form-success").wait_for(timeout=20_000)
+    require("Invitation link created" in page.locator(".form-success").inner_text(), "Invitation creation falsely implied email delivery")
 
     mobile = browser.new_context(viewport={"width": 375, "height": 812}).new_page()
     mobile.goto(f"{BASE_URL}/en", wait_until="networkidle")
@@ -122,7 +141,7 @@ with sync_playwright() as playwright:
     print(json.dumps({
         "status": "passed",
         "locales": 5,
-        "flow": "signup -> intent -> blueprint -> project -> run -> approval -> provider settings",
+        "flow": "signup -> intent -> blueprint -> project -> run -> artifact acceptance -> provider settings -> invitation link",
         "screenshots": sorted(str(path) for path in ARTIFACTS.glob("*.png")),
     }, indent=2))
     context.close()

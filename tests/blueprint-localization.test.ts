@@ -28,8 +28,14 @@ describe("deterministic blueprint localization", () => {
       expect(blueprint.agents).toHaveLength(3);
       expect(blueprint.workflow.steps).toHaveLength(4);
       expect(blueprint.acceptanceTests).toHaveLength(4);
+      expect(blueprint.workflow.steps.at(-1)).toMatchObject({ id: "review", approval: "always" });
+      expect(blueprint.agents.at(-1)?.tools).toContain("prepare_artifact");
+      expect(blueprint.agents.at(-1)?.tools).not.toContain("propose_action");
       expect(blueprint.questions.every((question) => question.question && question.why && question.defaultAnswer)).toBe(true);
       expect(blueprint.workflow.steps.every((step) => step.name && step.description && step.output)).toBe(true);
+      const completeBlueprint = JSON.stringify(blueprint);
+      expect(completeBlueprint).not.toContain("Execute or hand off");
+      expect(completeBlueprint).not.toContain("After approval, perform the action");
       if (locale !== "en") {
         const visibleCopy = JSON.stringify({
           userStory: blueprint.userStory,

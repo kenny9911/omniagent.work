@@ -8,7 +8,7 @@ OmniAgent.Work turns a business goal into a reviewable product brief, agent team
 - Intent capture, clarification, product brief, user stories, requirements, workflow planning, agent generation, testing, deployment policy, and project workbench.
 - Tenant-scoped accounts, organizations, invitations, role-based membership, sessions, provider settings, encrypted credentials, and audit events.
 - An OpenAI Responses-compatible LLM gateway for OpenAI, Anthropic, Google, OpenRouter, and validated custom endpoints.
-- A durable run queue, retrying worker, live event stream, human approval gates, mock runtime, bounded Codex SDK adapter, and production-shaped Codex app-server adapter.
+- A durable run queue, retrying worker, live event stream, prepared-artifact review gates, mock runtime, bounded Codex SDK adapter, and production-shaped Codex app-server adapter.
 - A pinned Codex compatibility boundary, schema drift guard, real app-server handshake canary, contract tests, grouped dependency updates, and rollback runbook.
 - A production web image and a separate non-root worker image with distinct database, workspace, and run-state volumes.
 
@@ -29,7 +29,7 @@ In a second terminal, start the durable worker:
 npm run worker
 ```
 
-Open `http://localhost:3000`. The default `AGENT_RUNTIME=mock` exercises the real queue, event stream, and approval path without spending provider tokens. Set an explicit Codex runtime only on a trusted execution host.
+Open `http://localhost:3000`. The default `AGENT_RUNTIME=mock` exercises the real queue, event stream, and artifact-review path without spending provider tokens. Accepting that artifact records sign-off and closes the run; it does not execute or authorize an external action. Set an explicit Codex runtime only on a trusted execution host.
 
 To run the production topology locally:
 
@@ -39,7 +39,7 @@ docker compose up --build
 
 ## Architecture
 
-The public application is the control plane: identity, organizations, settings, projects, workflows, approvals, audit events, and run scheduling. Codex executes only on a trusted worker with a scoped workspace.
+The public application is the control plane: identity, organizations, settings, projects, workflows, artifact reviews, audit events, and manual run queuing. Schedule and webhook selections are stored as planning metadata only in this release. Codex executes only on a trusted worker with a scoped workspace.
 
 Cloudflare fronts `omniagent.work` for DNS, TLS, CDN/WAF, and origin routing. It is not the Codex execution environment. App-server requires a local process, bidirectional stdio, filesystem access, and an OS sandbox, so it runs inside a dedicated container or microVM behind the authenticated control plane.
 
@@ -113,4 +113,4 @@ Use separate immutable images for the web/control plane and execution worker. Th
 
 The included Compose topology is a hardened single-host pilot and keeps its worker on an internal-only network. Its long-lived worker mounts the application database, so production non-mock execution remains fail-closed. Set `RUN_ISOLATION_VERIFIED=true` only in a one-run container or microVM topology with one tenant-scoped workspace and no OmniAgent database mount.
 
-The included SQLite deployment is intentionally single-host. Before horizontal scaling, replace it with a transactional shared database and external queue, and export run artifacts to tenant-scoped object storage. Approval currently authorizes and completes the prepared run; each real-world connector must implement its own idempotent post-approval action executor before it can mutate an external system.
+The included SQLite deployment is intentionally single-host. Before horizontal scaling, replace it with a transactional shared database and external queue, and export run artifacts to tenant-scoped object storage. The current review decision accepts or rejects only the prepared artifact and then closes the run. It neither authorizes nor executes a connector side effect. External mutations remain fail-closed until a connector supplies an idempotent executor, reconciliation, and a separate action-scoped approval contract.

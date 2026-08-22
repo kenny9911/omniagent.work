@@ -181,7 +181,7 @@ export function AppShell({
         <div className="sidebar-runtime">
           <div className="sidebar-runtime-top">
             <span>Codex</span>
-            <StatusDot label={dictionary.common.status.live} tone="success" />
+            <StatusDot label={dictionary.common.labels.version} tone="neutral" />
           </div>
           <p>Runtime v{CODEX_RUNTIME_VERSION}</p>
         </div>

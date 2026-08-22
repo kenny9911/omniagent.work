@@ -1,6 +1,5 @@
-import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
 import { getDatabase } from "@/lib/db/database";
+import { pinnedProviderRequest, validateProviderBaseUrl } from "@/lib/llm/pinned-http";
 import { decryptSecret } from "@/lib/security/crypto";
 import type { GenerateRequest, GenerateResult, ProviderConnection } from "@/lib/llm/types";
 import type { ProviderKind } from "@/lib/domain";
@@ -15,59 +14,7 @@ interface ProviderRow {
   default_model: string;
 }
 
-function trimSlash(value: string) {
-  return value.replace(/\/+$/, "");
-}
-
-function isPrivateNetworkHost(value: string) {
-  const host = value.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true;
-  const addressKind = isIP(host);
-  if (addressKind === 4) {
-    const [first, second] = host.split(".").map(Number);
-    return first === 0
-      || first === 10
-      || first === 127
-      || (first === 100 && second >= 64 && second <= 127)
-      || (first === 169 && second === 254)
-      || (first === 172 && second >= 16 && second <= 31)
-      || (first === 192 && (second === 0 || second === 168))
-      || (first === 198 && (second === 18 || second === 19))
-      || first >= 224;
-  }
-  if (addressKind === 6) {
-    return host === "::"
-      || host === "::1"
-      || host.startsWith("::ffff:")
-      || /^f[cd][0-9a-f]{2}:/.test(host)
-      || /^fe[89ab][0-9a-f]:/.test(host)
-      || /^ff[0-9a-f]{2}:/.test(host);
-  }
-  return false;
-}
-
-export function validateProviderBaseUrl(value: string) {
-  const url = new URL(value);
-  if (url.protocol !== "https:" && !(process.env.NODE_ENV !== "production" && url.protocol === "http:")) {
-    throw new Error("Provider URL must use HTTPS");
-  }
-  if (url.username || url.password) throw new Error("Provider URL cannot contain credentials");
-  if (url.search || url.hash) throw new Error("Provider URL cannot contain a query or fragment");
-  if (isPrivateNetworkHost(url.hostname)) throw new Error("Provider URL cannot target a private network");
-  return trimSlash(url.toString());
-}
-
-export async function validateProviderNetworkTarget(value: string) {
-  const baseUrl = validateProviderBaseUrl(value);
-  const url = new URL(baseUrl);
-  if (!isIP(url.hostname.replace(/^\[|\]$/g, ""))) {
-    const addresses = await lookup(url.hostname, { all: true, verbatim: true });
-    if (!addresses.length || addresses.some(({ address }) => isPrivateNetworkHost(address))) {
-      throw new Error("Provider URL cannot resolve to a private network");
-    }
-  }
-  return baseUrl;
-}
+export { validateProviderBaseUrl } from "@/lib/llm/pinned-http";
 
 export function getProviderConnection(organizationId: string): ProviderConnection | null {
   const row = getDatabase()
@@ -124,8 +71,8 @@ async function checkedJson(response: Response) {
 }
 
 async function openAIResponse(connection: ProviderConnection, request: GenerateRequest): Promise<GenerateResult> {
-  const baseUrl = await validateProviderNetworkTarget(connection.baseUrl ?? "https://api.openai.com/v1");
-  const response = await fetch(`${baseUrl}/responses`, {
+  const baseUrl = validateProviderBaseUrl(connection.baseUrl ?? "https://api.openai.com/v1");
+  const response = await pinnedProviderRequest(`${baseUrl}/responses`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${connection.apiKey}` },
     body: JSON.stringify({
@@ -136,7 +83,6 @@ async function openAIResponse(connection: ProviderConnection, request: GenerateR
       temperature: request.temperature ?? 0.2,
     }),
     signal: AbortSignal.timeout(60_000),
-    redirect: "error",
   });
   const body = await checkedJson(response);
   const output = Array.isArray(body.output) ? body.output as Array<Record<string, unknown>> : [];
@@ -155,8 +101,8 @@ async function openAIResponse(connection: ProviderConnection, request: GenerateR
 }
 
 async function anthropicResponse(connection: ProviderConnection, request: GenerateRequest): Promise<GenerateResult> {
-  const baseUrl = await validateProviderNetworkTarget(connection.baseUrl ?? "https://api.anthropic.com/v1");
-  const response = await fetch(`${baseUrl}/messages`, {
+  const baseUrl = validateProviderBaseUrl(connection.baseUrl ?? "https://api.anthropic.com/v1");
+  const response = await pinnedProviderRequest(`${baseUrl}/messages`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -171,7 +117,6 @@ async function anthropicResponse(connection: ProviderConnection, request: Genera
       temperature: request.temperature ?? 0.2,
     }),
     signal: AbortSignal.timeout(60_000),
-    redirect: "error",
   });
   const body = await checkedJson(response);
   const content = Array.isArray(body.content) ? body.content as Array<Record<string, unknown>> : [];
@@ -185,10 +130,10 @@ async function anthropicResponse(connection: ProviderConnection, request: Genera
 }
 
 async function googleResponse(connection: ProviderConnection, request: GenerateRequest): Promise<GenerateResult> {
-  const baseUrl = await validateProviderNetworkTarget(connection.baseUrl ?? "https://generativelanguage.googleapis.com/v1beta");
-  const response = await fetch(`${baseUrl}/models/${encodeURIComponent(connection.defaultModel)}:generateContent?key=${encodeURIComponent(connection.apiKey)}`, {
+  const baseUrl = validateProviderBaseUrl(connection.baseUrl ?? "https://generativelanguage.googleapis.com/v1beta");
+  const response = await pinnedProviderRequest(`${baseUrl}/models/${encodeURIComponent(connection.defaultModel)}:generateContent`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-goog-api-key": connection.apiKey },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: request.system }] },
       contents: [{ role: "user", parts: [{ text: request.prompt }] }],
@@ -199,7 +144,6 @@ async function googleResponse(connection: ProviderConnection, request: GenerateR
       },
     }),
     signal: AbortSignal.timeout(60_000),
-    redirect: "error",
   });
   const body = await checkedJson(response);
   const candidates = Array.isArray(body.candidates) ? body.candidates as Array<Record<string, unknown>> : [];
@@ -215,8 +159,8 @@ async function googleResponse(connection: ProviderConnection, request: GenerateR
 }
 
 async function chatCompatibleResponse(connection: ProviderConnection, request: GenerateRequest): Promise<GenerateResult> {
-  const baseUrl = await validateProviderNetworkTarget(connection.baseUrl ?? "https://openrouter.ai/api/v1");
-  const response = await fetch(`${baseUrl}/chat/completions`, {
+  const baseUrl = validateProviderBaseUrl(connection.baseUrl ?? "https://openrouter.ai/api/v1");
+  const response = await pinnedProviderRequest(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${connection.apiKey}` },
     body: JSON.stringify({
@@ -230,7 +174,6 @@ async function chatCompatibleResponse(connection: ProviderConnection, request: G
       response_format: { type: "json_object" },
     }),
     signal: AbortSignal.timeout(60_000),
-    redirect: "error",
   });
   const body = await checkedJson(response);
   const choices = Array.isArray(body.choices) ? body.choices as Array<Record<string, unknown>> : [];

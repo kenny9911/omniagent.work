@@ -40,7 +40,7 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Verify `https://<origin-host>/api/health`, sign-up, project generation, one mock run, approval, and event streaming before changing DNS. The worker image build itself runs `npm run codex:version-check` and `npm run codex:canary`; do not deploy an image whose build bypasses those checks.
+Verify `https://<origin-host>/api/health`, sign-up, project generation, one mock run, prepared-artifact acceptance, and event streaming before changing DNS. Confirm that acceptance closes the run without invoking or authorizing an external system change. The worker image build itself runs `npm run codex:version-check` and `npm run codex:canary`; do not deploy an image whose build bypasses those checks.
 
 ## 2. Connect Cloudflare
 
@@ -70,7 +70,7 @@ Do not create a “Cache Everything” rule for authenticated pages or APIs. Exp
 
 ## Scaling boundary
 
-SQLite and the local queue provide transactional durability for a single application host. They are not a horizontal multi-host topology. Before adding web or worker replicas, migrate metadata and leases to a shared transactional database, put artifacts in tenant-scoped object storage, and use an external durable queue. Connector-specific side effects also need idempotency keys, reconciliation, and an executor that runs only after an authorized approval.
+SQLite and the local queue provide transactional durability for a single application host. They are not a horizontal multi-host topology. Before adding web or worker replicas, migrate metadata and leases to a shared transactional database, put artifacts in tenant-scoped object storage, and use an external durable queue. Connector-specific side effects are not implemented and remain fail-closed. Adding one requires idempotency keys, reconciliation, a separate action-scoped approval, and an executor that acts only on that narrowly authorized decision.
 
 The current queue worker starts app-server for one claimed run and closes it afterward. It does not keep app-server alive across claims, guarantee thread affinity, export and delete artifacts, enforce disk quotas, or securely erase per-run state. Those capabilities, plus controlled live-tool egress and a credentialed staging model-turn canary, remain prerequisites for production non-mock execution.
 

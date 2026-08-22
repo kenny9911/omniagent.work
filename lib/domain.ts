@@ -50,7 +50,17 @@ export interface WorkflowStep {
 
 export interface WorkflowDefinition {
   trigger: "manual" | "schedule" | "webhook";
+  acceptanceTests: string[];
   steps: WorkflowStep[];
+}
+
+export function normalizeWorkflowDefinition(definition: WorkflowDefinition): WorkflowDefinition {
+  return {
+    ...definition,
+    acceptanceTests: Array.isArray(definition.acceptanceTests)
+      ? definition.acceptanceTests.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+      : [],
+  };
 }
 
 export interface ProjectSummary {

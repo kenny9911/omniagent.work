@@ -97,7 +97,7 @@ describe("RunWorker", () => {
     );
   });
 
-  it("claims a queued run, persists mapped runtime events, and stops at the workflow approval gate", async () => {
+  it("claims a queued run, persists mapped runtime events, and stops for prepared-artifact review", async () => {
     const created = createRun(context, {
       projectId: "prj_test",
       workflowId: "wfl_test",
@@ -119,6 +119,7 @@ describe("RunWorker", () => {
     const finished = getRun(context, created.id);
     expect(finished).toMatchObject({
       status: "waiting_approval",
+      executionPhase: "artifact_review",
       runtimeKind: "mock",
       attempt: 1,
       codexThreadId: "mock-thread-0001",
@@ -140,12 +141,99 @@ describe("RunWorker", () => {
       "approval.requested",
     ]));
     expect(finished.approvals).toHaveLength(1);
-    expect(finished.approvals[0]).toMatchObject({ kind: "workflow_gate", status: "pending", risk: "medium" });
+    expect(finished.events.find((event) => event.type === "approval.requested")).toMatchObject({
+      message: "The prepared artifact is ready for human review; no external action has been taken",
+      payload: {
+        decisionScope: "prepared_artifact",
+        externalActionPerformed: false,
+        phase: "artifact_review",
+      },
+    });
+    expect(finished.approvals[0]).toMatchObject({
+      kind: "artifact_review",
+      title: "Accept the prepared artifact",
+      status: "pending",
+      risk: "medium",
+    });
+    expect(finished.approvals[0].description).toContain("records human sign-off and closes this run");
+    expect(finished.approvals[0].description).toContain("does not execute or authorize any external system change");
     expect(finished.result).toMatchObject({ usage: { inputTokens: 240, outputTokens: 90, totalTokens: 330 } });
 
     const approved = decideApproval(context, finished.approvals[0].id, { decision: "approved", note: "Reviewed" });
-    expect(approved.status).toBe("completed");
-    expect(approved.events.at(-1)).toMatchObject({ type: "approval.approved", sequence: approved.events.length });
+    expect(approved).toMatchObject({ status: "completed", executionPhase: "artifact_accepted" });
+    expect(approved.events.at(-1)).toMatchObject({
+      type: "approval.approved",
+      sequence: approved.events.length,
+      message: "Prepared artifact accepted; the run closed without external execution",
+      payload: {
+        decisionScope: "prepared_artifact",
+        externalActionPerformed: false,
+      },
+    });
+  });
+
+  it("records an ungated run as preparation-only completion", async () => {
+    getDatabase().prepare("UPDATE workflows SET definition_json = ? WHERE id = 'wfl_test'").run(JSON.stringify({
+      trigger: "manual",
+      steps: [{
+        id: "prepare",
+        name: "Prepare response",
+        description: "Draft the response",
+        agentId: "agt_test",
+        needs: [],
+        approval: "none",
+        output: "Prepared response",
+      }],
+    }));
+    const created = createRun(context, {
+      projectId: "prj_test",
+      workflowId: "wfl_test",
+      input: "Prepare a response without external delivery",
+      mode: "safe",
+    });
+    const worker = new RunWorker({
+      database: getDatabase(),
+      workerId: "worker-preparation-only",
+      workspaceRoot: join(temporaryDirectory, "workspaces"),
+    });
+
+    await expect(worker.runOnce()).resolves.toBe(true);
+
+    const completed = getRun(context, created.id);
+    expect(completed).toMatchObject({ status: "completed", executionPhase: "prepared", approvals: [] });
+    expect(completed.events.at(-1)).toMatchObject({
+      type: "run.completed",
+      message: "Preparation run completed; no external connector action was performed",
+      payload: { phase: "prepared", externalActionPerformed: false },
+    });
+  });
+
+  it("records rejection as an artifact decision without external execution", async () => {
+    const created = createRun(context, {
+      projectId: "prj_test",
+      workflowId: "wfl_test",
+      input: "Prepare a response for rejection review",
+      mode: "sandbox",
+    });
+    const worker = new RunWorker({
+      database: getDatabase(),
+      workerId: "worker-rejection",
+      workspaceRoot: join(temporaryDirectory, "workspaces"),
+    });
+    await worker.runOnce();
+    const waiting = getRun(context, created.id);
+
+    const rejected = decideApproval(context, waiting.approvals[0].id, { decision: "rejected", note: "Needs revision" });
+
+    expect(rejected).toMatchObject({ status: "cancelled", executionPhase: "artifact_rejected" });
+    expect(rejected.events.at(-1)).toMatchObject({
+      type: "approval.rejected",
+      message: "Prepared artifact rejected; the run closed without external execution",
+      payload: {
+        decisionScope: "prepared_artifact",
+        externalActionPerformed: false,
+      },
+    });
   });
 
   it("uses expiring lease tokens to prevent two workers from persisting the same run", () => {

@@ -103,7 +103,7 @@ export function AuthPanel({
       </section>
       <section className="auth-form-side">
         <div className="auth-card">
-          <div className="auth-card-head"><span className="status-pill status-success"><span />{dictionary.common.status.live}</span><LanguageSwitcher locale={locale} compact /></div>
+          <div className="auth-card-head" style={{ justifyContent: "flex-end" }}><LanguageSwitcher locale={locale} compact /></div>
           <h2>{invitation ? dictionary.auth.invitation.title : auth.title}</h2><p>{invitation ? dictionary.auth.invitation.body : auth.body}</p>
           {invalidInvitation ? <div className="form-error" role="alert">{dictionary.auth.invitation.invalid}</div> : null}
           {invitation ? (

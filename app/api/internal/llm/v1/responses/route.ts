@@ -1,10 +1,12 @@
 import { getDatabase } from "@/lib/db/database";
 import { assertActiveGatewayRun } from "@/lib/llm/gateway-authorization";
-import { getProviderConnection, validateProviderNetworkTarget } from "@/lib/llm/gateway";
+import { getProviderConnection } from "@/lib/llm/gateway";
+import { pinnedProviderRequest, validateProviderBaseUrl } from "@/lib/llm/pinned-http";
 import { verifyGatewayToken } from "@/lib/llm/service-token";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
+export const runtime = "nodejs";
 
 function bearerToken(request: Request) {
   const authorization = request.headers.get("authorization");
@@ -32,13 +34,12 @@ export async function POST(request: Request) {
       model: connection.defaultModel,
       max_output_tokens: Math.min(Math.max(1, requestedMax), claims.maxOutputTokens),
     };
-    const baseUrl = await validateProviderNetworkTarget(connection.baseUrl ?? "https://api.openai.com/v1");
-    const upstream = await fetch(`${baseUrl}/responses`, {
+    const baseUrl = validateProviderBaseUrl(connection.baseUrl ?? "https://api.openai.com/v1");
+    const upstream = await pinnedProviderRequest(`${baseUrl}/responses`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${connection.apiKey}` },
       body: JSON.stringify(payload),
       signal: request.signal,
-      redirect: "error",
     });
 
     database.prepare(

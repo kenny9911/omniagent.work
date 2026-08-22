@@ -2,11 +2,12 @@ import type Database from "better-sqlite3";
 
 import { getDatabase } from "@/lib/db/database";
 import { parseJson, stringifyJson } from "@/lib/db/json";
-import type {
-  AgentDefinition,
-  ProjectBrief,
-  RunEvent,
-  WorkflowDefinition,
+import {
+  normalizeWorkflowDefinition,
+  type AgentDefinition,
+  type ProjectBrief,
+  type RunEvent,
+  type WorkflowDefinition,
 } from "@/lib/domain";
 import type { OmniRuntimeKind } from "@/lib/codex/runtime";
 
@@ -238,6 +239,7 @@ function loadClaim(database: Database.Database, runId: string, leaseToken: strin
        FROM agents WHERE project_id = ? ORDER BY position, created_at`,
     )
     .all(row.project_id) as AgentRow[];
+  const workflowDefinition = parseJson<WorkflowDefinition | null>(row.definition_json, null);
 
   return {
     id: row.id,
@@ -250,7 +252,7 @@ function loadClaim(database: Database.Database, runId: string, leaseToken: strin
     projectBrief: parseJson<ProjectBrief | null>(row.brief_json, null),
     workflowId: row.workflow_id,
     workflowName: row.workflow_name,
-    workflowDefinition: parseJson<WorkflowDefinition | null>(row.definition_json, null),
+    workflowDefinition: workflowDefinition ? normalizeWorkflowDefinition(workflowDefinition) : null,
     agents: agents.map((agent) => ({
       id: agent.id,
       name: agent.name,
@@ -444,27 +446,38 @@ export function settleRunSuccess(
       ? {
           type: "approval.requested",
           source: "OmniAgent worker",
-          message: "The workflow reached a human approval gate",
-          payload: { approvalId, phase: claim.executionPhase, runtime: claim.runtimeKind },
+          message: "The prepared artifact is ready for human review; no external action has been taken",
+          payload: {
+            approvalId,
+            phase: "artifact_review",
+            runtime: claim.runtimeKind,
+            decisionScope: "prepared_artifact",
+            externalActionPerformed: false,
+          },
           createdAt: nowIso,
         }
       : {
           type: "run.completed",
           source: "OmniAgent worker",
-          message: "Run completed successfully",
-          payload: { runtime: claim.runtimeKind, attempt: claim.attempt },
+          message: "Preparation run completed; no external connector action was performed",
+          payload: {
+            runtime: claim.runtimeKind,
+            attempt: claim.attempt,
+            phase: "prepared",
+            externalActionPerformed: false,
+          },
           createdAt: nowIso,
         }, claim.leaseToken);
 
     if (approvalId) {
       const description = success.finalResponse.trim()
-        ? `Review the runtime result before the workflow performs its consequential action.\n\n${success.finalResponse.slice(0, 1_500)}`
-        : "Review the runtime result before the workflow performs its consequential action.";
+        ? `Review the prepared artifact below. Accepting it records human sign-off and closes this run. It does not execute or authorize any external system change.\n\nPrepared artifact:\n${success.finalResponse.slice(0, 1_500)}`
+        : "Review the prepared artifact. Accepting it records human sign-off and closes this run. It does not execute or authorize any external system change.";
       database
         .prepare(
           `INSERT INTO approvals
              (id, run_id, event_id, kind, title, description, risk, status, requested_at)
-           VALUES (?, ?, ?, 'workflow_gate', 'Approve the proposed action', ?, ?, 'pending', ?)`,
+           VALUES (?, ?, ?, 'artifact_review', 'Accept the prepared artifact', ?, ?, 'pending', ?)`,
         )
         .run(
           approvalId,
@@ -479,13 +492,14 @@ export function settleRunSuccess(
     const result = database
       .prepare(
         `UPDATE runs
-         SET status = ?, result_json = ?, completed_at = ?, updated_at = ?,
+         SET status = ?, execution_phase = ?, result_json = ?, completed_at = ?, updated_at = ?,
              worker_id = NULL, lease_token = NULL, lease_expires_at = NULL, heartbeat_at = NULL,
              next_attempt_at = NULL, failure_code = NULL, failure_message = NULL
          WHERE id = ? AND lease_token = ?`,
       )
       .run(
         approvalId ? "waiting_approval" : "completed",
+        approvalId ? "artifact_review" : "prepared",
         stringifyJson(success.result),
         approvalId ? null : nowIso,
         nowIso,

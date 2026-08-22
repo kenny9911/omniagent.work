@@ -4,15 +4,16 @@ import type Database from "better-sqlite3";
 
 import { getDatabase } from "@/lib/db/database";
 import { parseJson, stringifyJson } from "@/lib/db/json";
-import type {
-  AgentDefinition,
-  OrgRole,
-  ProjectBrief,
-  ProjectStage,
-  ProjectSummary,
-  ProviderKind,
-  RunStatus,
-  WorkflowDefinition,
+import {
+  normalizeWorkflowDefinition,
+  type AgentDefinition,
+  type OrgRole,
+  type ProjectBrief,
+  type ProjectStage,
+  type ProjectSummary,
+  type ProviderKind,
+  type RunStatus,
+  type WorkflowDefinition,
 } from "@/lib/domain";
 import { HttpError } from "@/lib/http";
 import { createOpaqueToken, encryptSecret, hashToken } from "@/lib/security/crypto";
@@ -275,10 +276,10 @@ function defaultBrief(input: CreateProjectInput): ProjectBrief {
     outcomes: input.summary ? [input.summary] : [],
     scope: [],
     nonGoals: [],
-    constraints: ["Operate with least privilege", "Ask before consequential external writes"],
+    constraints: ["Operate with least privilege", "Do not perform external writes; prepare operator handoff context only"],
     successMetrics: [],
     assumptions: [],
-    approvalPolicy: "Require human approval before external writes, deployments, or elevated access.",
+    approvalPolicy: "A human may accept or reject the prepared artifact. That decision never authorizes external execution, deployment, or elevated access.",
   };
 }
 
@@ -315,7 +316,7 @@ function starterAgents(model: string): NonNullable<CreateProjectInput["agents"]>
       goal: "Turn the approved brief into a safe agent and workflow design with explicit boundaries.",
       model,
       tools: ["project_context", "workflow_designer"],
-      guardrails: ["Prefer least privilege", "Require approval before external writes"],
+      guardrails: ["Prefer least privilege", "External writes are unavailable; prepare operator handoff context only"],
       color: "#75D7FF",
       position: 1,
     },
@@ -336,6 +337,7 @@ function starterAgents(model: string): NonNullable<CreateProjectInput["agents"]>
 function starterWorkflow(agentIds: Record<string, string>): WorkflowDefinition {
   return {
     trigger: "manual",
+    acceptanceTests: [],
     steps: [
       {
         id: "clarify",
@@ -349,20 +351,20 @@ function starterWorkflow(agentIds: Record<string, string>): WorkflowDefinition {
       {
         id: "design",
         name: "Design the system",
-        description: "Define the agents, tools, workflow, permissions, and acceptance criteria.",
+        description: "Define the agents, tools, workflow, permissions, and acceptance criteria for review.",
         agentId: agentIds.architect,
         needs: ["clarify"],
-        approval: "always",
-        output: "Approved agent and workflow plan",
+        approval: "none",
+        output: "Agent and workflow plan",
       },
       {
         id: "build",
         name: "Build and verify",
-        description: "Implement the approved plan, run checks, and prepare a concise handoff.",
+        description: "Implement the reviewed plan, run checks, and prepare a concise artifact for sign-off.",
         agentId: agentIds.builder,
         needs: ["design"],
-        approval: "before_write",
-        output: "Verified implementation and release notes",
+        approval: "always",
+        output: "Reviewable implementation artifact and release notes",
       },
     ],
   };
@@ -428,7 +430,11 @@ export function getProject(context: TenantContext, projectId: string): ProjectDe
       name: workflow.name,
       status: workflow.status,
       version: workflow.version,
-      definition: parseJson<WorkflowDefinition>(workflow.definition_json, { trigger: "manual", steps: [] }),
+      definition: normalizeWorkflowDefinition(parseJson<WorkflowDefinition>(workflow.definition_json, {
+        trigger: "manual",
+        acceptanceTests: [],
+        steps: [],
+      })),
       createdAt: workflow.created_at,
       updatedAt: workflow.updated_at,
     })),
@@ -472,6 +478,7 @@ export function createProject(context: TenantContext, input: CreateProjectInput)
     workflowVersion = input.workflow.version;
     workflowDefinition = {
       trigger: input.workflow.trigger,
+      acceptanceTests: input.workflow.acceptanceTests,
       steps: input.workflow.steps.map((step) => ({ ...step, agentId: agentIds[step.agentId] })),
     };
   } else {

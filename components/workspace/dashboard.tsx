@@ -139,7 +139,7 @@ export function Dashboard({
           ) : (
             <>
               <div className="snapshot-metric">
-                <strong>01</strong>
+                <strong>00</strong>
                 <span>{dictionary.dashboard.empty.body}</span>
               </div>
               <Link className="snapshot-foot" href={`${appRoot}/build`}>
@@ -226,8 +226,8 @@ export function Dashboard({
                     <span className="project-meta">{approval.projectName} · {dateLabel(approval.requestedAt, locale)}</span>
                     <StatusDot label={dictionary.common.risk[approval.risk]} tone={approval.risk === "high" ? "danger" : "warning"} />
                   </div>
-                  <h3>{approval.title}</h3>
-                  <p>{approval.description}</p>
+                  <h3>{dictionary.approvals.detail.artifactTitle}</h3>
+                  <p>{dictionary.approvals.detail.artifactBody}</p>
                   <div className="approval-card-actions">
                     <Link className="button button-dark button-small" href={`${appRoot}/approvals?approval=${approval.id}`}>
                       {dictionary.common.actions.view}

@@ -33,7 +33,7 @@ interface RunDetail {
   input: string;
   runtimeKind: string | null;
   attempt: number;
-  result: { usage?: { totalTokens?: number } } | null;
+  result: { finalResponse?: string; usage?: { totalTokens?: number } } | null;
   startedAt: string | null;
   completedAt: string | null;
   createdAt: string;
@@ -61,7 +61,12 @@ export function ProjectWorkbench({
   const pendingApproval = run?.approvals.find((approval) => approval.status === "pending") ?? null;
   const activeRunId = run?.id ?? null;
   const activeRunStatus = run?.status ?? null;
-  const modelTokens = run?.result?.usage?.totalTokens ?? 0;
+  const modelTokens = run?.result?.usage?.totalTokens ?? null;
+  const preparedArtifact = typeof run?.result?.finalResponse === "string" && run.result.finalResponse.trim()
+    ? run.result.finalResponse.trim()
+    : null;
+  const workflow = project.workflows[0] ?? null;
+  const acceptanceTests = workflow?.definition.acceptanceTests ?? [];
   const toolCalls = run?.events.filter((event) => event.type === "item.completed" && JSON.stringify(event.payload).includes("command-execution")).length ?? 0;
 
   useEffect(() => {
@@ -126,7 +131,12 @@ export function ProjectWorkbench({
       const response = await fetch(`/api/approvals/${pendingApproval.id}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ decision, note: decision === "approved" ? dictionary.approvals.actions.approveOnce : dictionary.approvals.actions.reject }),
+        body: JSON.stringify({
+          decision,
+          note: decision === "approved"
+            ? dictionary.approvals.actions.acceptanceNote
+            : dictionary.approvals.actions.rejectionNote,
+        }),
       });
       const body = await response.json() as { run?: RunDetail; error?: string };
       if (!response.ok || !body.run) throw new Error(body.error ?? dictionary.common.errors.generic);
@@ -172,23 +182,30 @@ export function ProjectWorkbench({
         <div className="dashboard-grid">
           <div style={{ display: "grid", gap: 18 }}>
             <section className="panel"><div className="panel-header"><h2>{dictionary.project.overview.objective}</h2></div><div className="panel-body"><p style={{ margin: 0, fontSize: "1.08rem", lineHeight: 1.55 }}>{project.objective}</p></div></section>
-            <section className="panel"><div className="panel-header"><h2>{dictionary.project.overview.team}</h2><span className="mono" style={{ fontSize: ".62rem" }}>{project.agents.length} {dictionary.dashboard.projects.agents}</span></div><div className="panel-body"><div className="agent-roster">{project.agents.map((agent) => <div className="agent-card" key={agent.id}><div className="agent-card-head"><span className="agent-color" style={{ "--agent-color": agent.color } as React.CSSProperties}>{agent.name.slice(0, 1)}</span><div><strong>{agent.name}</strong><small>{agent.role}</small></div></div><p>{agent.goal}</p><div className="tag-list">{agent.tools.slice(0, 3).map((tool) => <span className="tag mono" key={tool}>{tool}</span>)}</div></div>)}</div></div></section>
+            <section className="panel"><div className="panel-header"><h2>{dictionary.project.overview.team}</h2><span className="mono" style={{ fontSize: ".62rem" }}>{project.agents.length} {dictionary.dashboard.projects.agents}</span></div><div className="panel-body"><div className="agent-roster">{project.agents.map((agent) => <div className="agent-card" key={agent.id}><div className="agent-card-head"><span className="agent-color" style={{ "--agent-color": agent.color } as React.CSSProperties}>{agent.name.slice(0, 1)}</span><div><strong>{agent.name}</strong><small>{agent.role}</small></div></div><p>{agent.goal}</p><small>{dictionary.builder.plan.requestedCapabilities}</small><div className="tag-list">{agent.tools.slice(0, 3).map((tool) => <span className="tag mono" key={tool}>{tool}</span>)}</div></div>)}</div></div></section>
           </div>
           <aside style={{ display: "grid", alignContent: "start", gap: 18 }}>
-            <section className="panel"><div className="panel-header"><h2>{dictionary.project.overview.progress}</h2></div><div className="panel-body"><div className="activity-list">{[dictionary.builder.stageLabels.describe, dictionary.builder.stageLabels.brief, dictionary.builder.stageLabels.plan, dictionary.builder.stageLabels.build].map((label) => <div className="activity-item" key={label}><span className="activity-icon"><Check size={13} /></span><div><p>{label}</p><small>{dictionary.common.status.completed}</small></div></div>)}</div></div></section>
+            <section className="panel"><div className="panel-header"><h2>{dictionary.project.overview.progress}</h2></div><div className="panel-body"><div className="activity-list"><div className="activity-item"><span className="activity-icon"><Activity size={13} /></span><div><p>{projectStageLabel(project.stage, dictionary)}</p><small>{dictionary.project.header.stage}</small></div></div></div></div></section>
             <section className="panel"><div className="panel-header"><h2>{dictionary.project.overview.nextStep}</h2></div><div className="panel-body"><p style={{ fontSize: ".72rem", color: "#6b6e67" }}>{dictionary.runs.empty.body}</p><button type="button" className="button button-dark button-small" onClick={() => setTab("runs")}>{dictionary.runs.header.startRun}<ArrowRight size={14} /></button></div></section>
           </aside>
         </div>
       ) : null}
 
       {tab === "brief" ? (
-        <section className="panel"><div className="panel-header"><h2>{dictionary.builder.brief.title}</h2><span className="status-pill status-success"><span />{dictionary.common.status.approved}</span></div><div className="panel-body brief-editor">{project.brief ? <><InfoBlock title={dictionary.builder.brief.outcome} body={project.brief.problem} /><InfoBlock title={dictionary.builder.brief.successMetrics} items={project.brief.successMetrics} /><InfoBlock title={dictionary.builder.brief.scope} items={project.brief.scope} /><InfoBlock title={dictionary.builder.brief.nonGoals} items={project.brief.nonGoals} /><InfoBlock title={dictionary.builder.brief.autonomy} body={project.brief.approvalPolicy} /></> : <p>{dictionary.common.empty.noData}</p>}</div></section>
+        <section className="panel"><div className="panel-header"><h2>{dictionary.builder.brief.title}</h2><span className="status-pill status-info"><span />{dictionary.common.status.readyForReview}</span></div><div className="panel-body brief-editor">{project.brief ? <><InfoBlock title={dictionary.builder.brief.outcome} body={project.brief.problem} /><InfoBlock title={dictionary.builder.brief.successMetrics} items={project.brief.successMetrics} /><InfoBlock title={dictionary.builder.brief.scope} items={project.brief.scope} /><InfoBlock title={dictionary.builder.brief.nonGoals} items={project.brief.nonGoals} /><InfoBlock title={dictionary.builder.brief.autonomy} body={project.brief.approvalPolicy} /></> : <p>{dictionary.common.empty.noData}</p>}</div></section>
       ) : null}
 
       {tab === "plan" ? (
         <div className="dashboard-grid">
-          <section className="panel"><div className="panel-header"><h2>{dictionary.builder.plan.workflow}</h2><span className="mono" style={{ fontSize: ".62rem" }}>v{project.workflows[0]?.version ?? 1}</span></div><div className="panel-body"><div className="workflow-list">{project.workflows[0]?.definition.steps.map((step, index) => <div className="workflow-step" key={step.id}><span className="workflow-step-index">{index + 1}</span><div><strong>{step.name}</strong><p>{step.description}</p></div><span className={`status-pill ${step.approval === "none" ? "status-success" : "status-warning"}`}><span />{step.approval === "none" ? dictionary.common.status.approved : dictionary.common.status.waitingApproval}</span></div>)}</div></div></section>
-          <aside className="panel"><div className="panel-header"><h2>{dictionary.builder.plan.environment}</h2></div><div className="panel-body"><div className="summary-row"><span>{dictionary.common.labels.environment}</span><strong>{dictionary.marketing.transformation.sandbox}</strong></div><div className="summary-row"><span>{dictionary.common.labels.model}</span><strong>{dictionary.providers.routing.defaultPolicy}</strong></div><div className="summary-row"><span>{dictionary.common.labels.permissions}</span><strong>{dictionary.marketing.governance.permissionsTitle}</strong></div><div className="summary-row"><span>{dictionary.builder.plan.approvalGates}</span><strong>{dictionary.common.status.approved}</strong></div></div></aside>
+          <section className="panel">
+            <div className="panel-header"><h2>{dictionary.builder.plan.workflow}</h2><span className="mono" style={{ fontSize: ".62rem" }}>{workflow ? `v${workflow.version}` : "—"}</span></div>
+            <div className="panel-body">
+              <div className="workflow-list">{workflow?.definition.steps.map((step, index) => <div className="workflow-step" key={step.id}><span className="workflow-step-index">{index + 1}</span><div><strong>{step.name}</strong><p>{step.description}</p></div><span className={`status-pill ${step.approval === "none" ? "status-info" : "status-warning"}`}><span />{step.approval === "none" ? dictionary.builder.plan.noApprovalRequired : dictionary.common.status.waitingApproval}</span></div>)}</div>
+              <h3 style={{ marginTop: 24 }}>{dictionary.builder.brief.acceptanceTests}</h3>
+              {acceptanceTests.length ? <div className="workflow-list">{acceptanceTests.map((test, index) => <div className="workflow-step" key={`${index}-${test}`}><span className="workflow-step-index">{index + 1}</span><div><strong>{test}</strong><p>{dictionary.builder.test.executionNotice}</p></div><span className="status-pill"><span />{dictionary.builder.test.planned}</span></div>)}</div> : <p>{dictionary.common.empty.noData}</p>}
+            </div>
+          </section>
+          <aside className="panel"><div className="panel-header"><h2>{dictionary.builder.plan.summary}</h2></div><div className="panel-body"><div className="summary-row"><span>{dictionary.builder.deploy.trigger}</span><strong>{workflow ? workflowTriggerLabel(workflow.definition.trigger, dictionary) : dictionary.common.empty.noData}</strong></div>{workflow ? <p style={{ fontSize: ".68rem", color: "#6b6e67" }}>{dictionary.builder.deploy.triggerNotice}</p> : null}<div className="summary-row"><span>{dictionary.builder.plan.models}</span><strong>{Array.from(new Set(project.agents.map((agent) => agent.model))).join(", ") || dictionary.common.empty.noData}</strong></div><div className="summary-row"><span>{dictionary.builder.plan.agentTeam}</span><strong>{project.agents.length}</strong></div><div className="summary-row"><span>{dictionary.builder.plan.approvalGates}</span><strong>{workflow?.definition.steps.filter((step) => step.approval !== "none").length ?? 0}</strong></div></div></aside>
         </div>
       ) : null}
 
@@ -209,11 +226,11 @@ export function ProjectWorkbench({
               </section>
               <aside className="run-side">
                 {pendingApproval ? (
-                  <div className="approval-detail"><div className="approval-detail-kicker"><AlertTriangle size={15} aria-hidden="true" />{dictionary.approvals.header.pending}</div><h2>{pendingApproval.title}</h2><p>{pendingApproval.description}</p><div className="approval-preview"><small>{dictionary.approvals.card.action}</small><p>{run.input}</p></div><div className="approval-details-list"><div><span>{dictionary.approvals.card.requestedBy}</span><strong>Rune</strong></div><div><span>{dictionary.approvals.card.risk}</span><strong>{dictionary.common.risk[pendingApproval.risk]}</strong></div><div><span>{dictionary.approvals.card.rollback}</span><strong>{dictionary.common.status.approved}</strong></div></div>{error ? <div className="form-error" role="alert">{error}</div> : null}<div className="approval-action-grid"><button type="button" className="button button-ghost button-small" disabled={busy} onClick={() => void decide("rejected")}><X size={14} aria-hidden="true" />{dictionary.approvals.actions.reject}</button><button type="button" className="button button-acid button-small" disabled={busy} onClick={() => void decide("approved")}><Check size={14} aria-hidden="true" />{dictionary.approvals.actions.approveOnce}</button></div></div>
+                  <div className="approval-detail"><div className="approval-detail-kicker"><AlertTriangle size={15} aria-hidden="true" />{dictionary.approvals.header.pending}</div><h2>{dictionary.approvals.detail.artifactTitle}</h2><p>{dictionary.approvals.detail.artifactBody}</p><div className="approval-preview"><small>{preparedArtifact ? dictionary.approvals.card.artifact : dictionary.approvals.card.requestContext}</small><p>{preparedArtifact ?? run.input}</p></div><div className="approval-details-list"><div><span>{dictionary.approvals.card.risk}</span><strong>{dictionary.common.risk[pendingApproval.risk]}</strong></div></div>{error ? <div className="form-error" role="alert">{error}</div> : null}<div className="approval-action-grid"><button type="button" className="button button-ghost button-small" disabled={busy} onClick={() => void decide("rejected")}><X size={14} aria-hidden="true" />{dictionary.approvals.actions.reject}</button><button type="button" className="button button-acid button-small" disabled={busy} onClick={() => void decide("approved")}><Check size={14} aria-hidden="true" />{dictionary.approvals.actions.approveOnce}</button></div></div>
                 ) : (
                   <div className="panel run-summary"><span className={`status-pill ${run.status === "completed" ? "status-success" : "status-info"}`}><span />{dictionary.common.status[statusKey(run.status)]}</span><h3 style={{ marginTop: 16 }}>{dictionary.runs.detail.output}</h3><p style={{ fontSize: ".72rem", color: "#686c64" }}>{run.status === "completed" ? dictionary.runs.eventTypes.completed : dictionary.runs.header.body}</p></div>
                 )}
-                <div className="panel run-summary"><h3>{dictionary.runs.detail.summary}</h3><div className="summary-row"><span>{dictionary.common.labels.created}</span><strong>{formatDate(run.createdAt, locale)}</strong></div><div className="summary-row"><span>{dictionary.common.labels.duration}</span><strong>{formatDuration(run.startedAt, run.completedAt)}</strong></div><div className="summary-row"><span>{dictionary.common.labels.model}</span><strong>{run.runtimeKind ?? dictionary.common.labels.none}</strong></div><div className="summary-row"><span>{dictionary.runs.detail.modelUsage}</span><strong>{new Intl.NumberFormat(locale).format(modelTokens)}</strong></div><div className="summary-row"><span>{dictionary.runs.detail.toolCalls}</span><strong>{new Intl.NumberFormat(locale).format(toolCalls)}</strong></div><div className="summary-row"><span>{dictionary.common.labels.environment}</span><strong>{run.mode === "safe" || run.mode === "sandbox" ? dictionary.marketing.transformation.sandbox : run.mode === "live" ? dictionary.common.status.live : run.mode}</strong></div></div>
+                <div className="panel run-summary"><h3>{dictionary.runs.detail.summary}</h3><div className="summary-row"><span>{dictionary.common.labels.created}</span><strong>{formatDate(run.createdAt, locale)}</strong></div><div className="summary-row"><span>{dictionary.common.labels.duration}</span><strong>{formatDuration(run.startedAt, run.completedAt)}</strong></div><div className="summary-row"><span>{dictionary.common.labels.runtime}</span><strong>{run.runtimeKind ?? dictionary.common.labels.none}</strong></div><div className="summary-row"><span>{dictionary.runs.detail.modelUsage}</span><strong>{modelTokens === null ? "—" : new Intl.NumberFormat(locale).format(modelTokens)}</strong></div><div className="summary-row"><span>{dictionary.runs.detail.toolCalls}</span><strong>{new Intl.NumberFormat(locale).format(toolCalls)}</strong></div><div className="summary-row"><span>{dictionary.common.labels.environment}</span><strong>{run.mode === "safe" || run.mode === "sandbox" ? dictionary.common.labels.sandbox : run.mode === "live" ? dictionary.common.status.live : run.mode}</strong></div></div>
                 <button type="button" className="button button-dark" onClick={() => { setRun(null); setRunInput(project.objective); }}>{dictionary.runs.header.startRun}<ArrowRight size={14} /></button>
               </aside>
             </div>
@@ -221,7 +238,7 @@ export function ProjectWorkbench({
         </>
       ) : null}
 
-      {tab === "versions" ? <section className="panel"><div className="panel-header"><h2>{dictionary.project.versions.title}</h2></div><div className="panel-body"><div className="activity-list">{[3,2,1].map((version) => <div className="activity-item" key={version}><span className="activity-icon" aria-hidden="true"><GitBranch size={13} /></span><div><p>v{version} · {version === 3 ? dictionary.project.versions.current : dictionary.project.versions.changes}</p><small>{formatDate(project.updatedAt, locale)}</small></div></div>)}</div></div></section> : null}
+      {tab === "versions" ? <section className="panel"><div className="panel-header"><h2>{dictionary.project.versions.title}</h2></div><div className="panel-body">{project.workflows.length ? <div className="activity-list">{project.workflows.map((workflow, index) => <div className="activity-item" key={workflow.id}><span className="activity-icon" aria-hidden="true"><GitBranch size={13} /></span><div><p>v{workflow.version} · {workflow.name}</p><small>{index === 0 ? dictionary.project.versions.current : dictionary.project.versions.changes} · {formatDate(workflow.updatedAt, locale)}</small></div></div>)}</div> : <p>{dictionary.project.versions.noVersions}</p>}</div></section> : null}
     </div>
   );
 }
@@ -253,6 +270,12 @@ function projectStageLabel(stage: ProjectStage, dictionary: Dictionary) {
     running: dictionary.common.status.live,
   };
   return labels[stage];
+}
+
+function workflowTriggerLabel(trigger: "manual" | "schedule" | "webhook", dictionary: Dictionary) {
+  if (trigger === "schedule") return dictionary.builder.deploy.schedulePlanned;
+  if (trigger === "webhook") return dictionary.builder.deploy.webhookPlanned;
+  return dictionary.builder.deploy.manual;
 }
 
 function runEventLabel(type: string, dictionary: Dictionary) {

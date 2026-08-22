@@ -89,7 +89,7 @@ export function MarketingHome({ locale, dictionary }: { locale: Locale; dictiona
         </div>
         <div className="hero-visual" role="img" aria-label={marketing.transformation.title}>
           <div className="foundry-board">
-            <div className="board-topline"><span>OMNI / LEAD-OPS / v0.3</span><span>● {dictionary.common.status.live}</span></div>
+            <div className="board-topline"><span>OMNI / LEAD-OPS / v0.3</span><span>● {dictionary.common.status.readyForReview}</span></div>
             <div className="board-canvas">
               <svg className="board-paths" viewBox="0 0 520 560" preserveAspectRatio="none" aria-hidden="true">
                 <path d="M160 90 C320 80 300 210 390 215" />

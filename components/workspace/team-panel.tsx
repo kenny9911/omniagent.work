@@ -121,10 +121,10 @@ export function TeamPanel({
       {error && !modal ? <div className="form-error" role="alert">{error}</div> : null}
 
       <div className="metric-strip">
-        <div className="metric-cell"><small>{dictionary.team.table.member}</small><strong>{members.length}</strong><span>{members.filter((member) => member.status === "active").length} {dictionary.common.status.live}</span></div>
+        <div className="metric-cell"><small>{dictionary.team.table.member}</small><strong>{members.length}</strong><span>{members.filter((member) => member.status === "active").length} {dictionary.team.table.active}</span></div>
         <div className="metric-cell"><small>{dictionary.team.table.pending}</small><strong>{invitations.length}</strong><span>{dictionary.team.invite.sent}</span></div>
-        <div className="metric-cell"><small>{dictionary.team.access.groups}</small><strong>0</strong><span>{dictionary.common.empty.noData}</span></div>
-        <div className="metric-cell"><small>{dictionary.team.access.sso}</small><strong>—</strong><span>{dictionary.settings.billing.contactSales}</span></div>
+        <div className="metric-cell"><small>{dictionary.team.access.groups}</small><strong>—</strong><span>{dictionary.settings.states.notAvailable}</span></div>
+        <div className="metric-cell"><small>{dictionary.team.access.sso}</small><strong>—</strong><span>{dictionary.settings.states.notAvailable}</span></div>
       </div>
 
       <section className="settings-section">
@@ -138,7 +138,7 @@ export function TeamPanel({
                 <tr key={member.id}>
                   <td><div className="member-cell"><span className="user-avatar" aria-hidden="true">{member.name.slice(0, 2).toUpperCase()}</span><div><strong>{member.name}</strong><small>{member.email}</small></div></div></td>
                   <td><select className="role-select" value={member.role} disabled={!canManage || member.role === "owner"} aria-label={`${dictionary.team.table.role}: ${member.name}`} onChange={(event) => void updateRole(member, event.target.value as OrgRole)}>{member.role === "owner" ? <option value="owner">{dictionary.team.roles.owner}</option> : null}<option value="admin">{dictionary.team.roles.admin}</option><option value="builder">{dictionary.team.roles.builder}</option><option value="viewer">{dictionary.team.roles.viewer}</option></select></td>
-                  <td><span className={`status-pill ${member.status === "active" ? "status-success" : ""}`}><span />{member.status === "active" ? dictionary.common.status.live : dictionary.common.status.paused}</span></td>
+                  <td><span className={`status-pill ${member.status === "active" ? "status-success" : ""}`}><span />{member.status === "active" ? dictionary.team.table.active : dictionary.common.status.paused}</span></td>
                   <td className="mono"><time dateTime={member.joinedAt}>{formatDate(member.joinedAt, locale)}</time></td>
                   <td aria-label={dictionary.team.table.actions}>—</td>
                 </tr>
@@ -160,8 +160,8 @@ export function TeamPanel({
       <section className="settings-section">
         <div className="settings-section-head"><div><h2>{dictionary.team.access.title}</h2><p>{dictionary.team.access.body}</p></div></div>
         <div className="settings-section-body"><div className="provider-grid">
-          <div className="provider-card"><div className="provider-identity"><span className="provider-logo" aria-hidden="true"><ShieldCheck size={15} /></span><div><strong>{dictionary.team.access.sso}</strong><small>SAML / OIDC</small></div></div><p>{dictionary.team.roles.adminBody}</p></div>
-          <div className="provider-card"><div className="provider-identity"><span className="provider-logo" aria-hidden="true"><Users size={15} /></span><div><strong>{dictionary.team.access.scim}</strong><small>{dictionary.team.access.groups}</small></div></div><p>{dictionary.team.access.body}</p></div>
+          <div className="provider-card"><div className="provider-identity"><span className="provider-logo" aria-hidden="true"><ShieldCheck size={15} /></span><div><strong>{dictionary.team.access.sso}</strong><small>SAML / OIDC</small></div></div><p>{dictionary.team.access.body}</p><span className="status-pill"><span />{dictionary.settings.states.notAvailable}</span></div>
+          <div className="provider-card"><div className="provider-identity"><span className="provider-logo" aria-hidden="true"><Users size={15} /></span><div><strong>{dictionary.team.access.scim}</strong><small>{dictionary.team.access.groups}</small></div></div><p>{dictionary.team.access.body}</p><span className="status-pill"><span />{dictionary.settings.states.notAvailable}</span></div>
         </div></div>
       </section>
 

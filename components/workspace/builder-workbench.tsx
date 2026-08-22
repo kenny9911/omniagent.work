@@ -5,21 +5,24 @@ import {
   ArrowRight,
   Bot,
   Check,
-  CheckCircle2,
   LoaderCircle,
   MessageSquareText,
-  Play,
   ShieldCheck,
   Sparkles,
   WandSparkles,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Locale } from "@/lib/i18n/config";
 import type { Dictionary } from "@/lib/i18n/dictionaries";
 import type { Blueprint } from "@/lib/services/blueprint";
 
 const COLORS = ["#D7FF57", "#89DCFF", "#FF8767", "#FFC857", "#B7A4FF", "#83E1B3"];
+
+interface CreatedProject {
+  id: string;
+  workflowId: string | null;
+}
 
 export function BuilderWorkbench({
   locale,
@@ -41,20 +44,11 @@ export function BuilderWorkbench({
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [buildProgress, setBuildProgress] = useState(0);
-  const [createdProjectId, setCreatedProjectId] = useState<string | null>(null);
+  const [createdProject, setCreatedProject] = useState<CreatedProject | null>(null);
   const [deploymentTrigger, setDeploymentTrigger] = useState<"manual" | "schedule" | "webhook">("manual");
 
   const labels = dictionary.builder.stageLabels;
   const stages = [labels.describe, labels.clarify, labels.brief, labels.plan, labels.build, labels.test, labels.deploy];
-
-  useEffect(() => {
-    if (stage !== 4 || buildProgress >= 100) return;
-    const timer = window.setInterval(() => {
-      setBuildProgress((value) => Math.min(100, value + 8));
-    }, 420);
-    return () => window.clearInterval(timer);
-  }, [stage, buildProgress]);
 
   async function makeBlueprint() {
     if (goal.trim().length < 15) {
@@ -89,43 +83,68 @@ export function BuilderWorkbench({
     }
   }
 
-  async function createProject() {
+  async function createProjectAndQueueRun() {
     if (!blueprint) return;
     setLoading(true);
     setError("");
     const agentIds = blueprint.agents.map((_, index) => `agent_${index + 1}`);
     try {
-      const response = await fetch("/api/projects", {
+      let project = createdProject;
+      if (!project) {
+        const response = await fetch("/api/projects", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            name: blueprint.title,
+            summary: blueprint.summary,
+            objective: goal,
+            stage: "ready",
+            brief: blueprint.brief,
+            agents: blueprint.agents.map((agent, index) => ({ ...agent, id: agentIds[index], position: index })),
+            workflow: {
+              name: blueprint.workflow.name,
+              status: "active",
+              version: 1,
+              trigger: deploymentTrigger,
+              acceptanceTests: blueprint.acceptanceTests,
+              steps: blueprint.workflow.steps.map((step) => ({
+                id: step.id,
+                name: step.name,
+                description: step.description,
+                agentId: agentIds[step.agentIndex],
+                needs: step.needs,
+                approval: step.approval,
+                output: step.output,
+              })),
+            },
+          }),
+        });
+        const body = await response.json() as {
+          project?: { id: string; workflows: Array<{ id: string }> };
+          error?: string;
+          issues?: Array<{ path: Array<string | number>; message: string }>;
+        };
+        if (!response.ok || !body.project) {
+          const issue = body.issues?.[0];
+          throw new Error(issue ? `${issue.path.join(".")}: ${issue.message}` : body.error ?? dictionary.common.errors.generic);
+        }
+        project = { id: body.project.id, workflowId: body.project.workflows[0]?.id ?? null };
+        setCreatedProject(project);
+      }
+
+      const runResponse = await fetch("/api/runs", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          name: blueprint.title,
-          summary: blueprint.summary,
-          objective: goal,
-          stage: "ready",
-          brief: blueprint.brief,
-          agents: blueprint.agents.map((agent, index) => ({ ...agent, id: agentIds[index], position: index })),
-          workflow: {
-            name: blueprint.workflow.name,
-            status: "active",
-            version: 1,
-            trigger: deploymentTrigger,
-            steps: blueprint.workflow.steps.map((step) => ({
-              id: step.id,
-              name: step.name,
-              description: step.description,
-              agentId: agentIds[Math.min(step.agentIndex, agentIds.length - 1)],
-              needs: step.needs,
-              approval: step.approval,
-              output: step.output,
-            })),
-          },
+          projectId: project.id,
+          workflowId: project.workflowId,
+          input: goal,
+          mode: "sandbox",
         }),
       });
-      const body = await response.json() as { project?: { id: string }; error?: string };
-      if (!response.ok || !body.project) throw new Error(body.error ?? dictionary.common.errors.generic);
-      setCreatedProjectId(body.project.id);
-      router.push(`/${locale}/app/projects/${body.project.id}`);
+      const runBody = await runResponse.json() as { run?: { id: string }; error?: string };
+      if (!runResponse.ok || !runBody.run) throw new Error(runBody.error ?? dictionary.common.errors.generic);
+      router.push(`/${locale}/app/projects/${project.id}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : dictionary.common.errors.generic);
     } finally {
@@ -204,7 +223,7 @@ export function BuilderWorkbench({
               {blueprint.questions.map((question, index) => (
                 <div className="form-group" key={question.id}>
                   <label className="field-label" htmlFor={`question-${question.id}`}><span>{index + 1}. {question.question}</span><small>{question.why}</small></label>
-                  <textarea id={`question-${question.id}`} className="textarea-field" style={{ minHeight: 84 }} value={answers[question.id] ?? ""} onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: event.target.value }))} />
+                  <textarea id={`question-${question.id}`} className="textarea-field" style={{ minHeight: 84 }} maxLength={1_400} value={answers[question.id] ?? ""} onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: event.target.value }))} />
                   <button type="button" className="example-chip" onClick={() => setAnswers((current) => ({ ...current, [question.id]: question.defaultAnswer }))}>{dictionary.builder.clarify.recommend}</button>
                 </div>
               ))}
@@ -239,7 +258,7 @@ export function BuilderWorkbench({
                 {blueprint.agents.map((agent, index) => (
                   <div className="agent-card" key={agent.name}>
                     <div className="agent-card-head"><span className="agent-color" style={{ "--agent-color": agent.color || COLORS[index] } as React.CSSProperties}>{agent.name.slice(0, 1)}</span><div><strong>{agent.name}</strong><small>{agent.role}</small></div></div>
-                    <p>{agent.goal}</p><div className="tag-list">{agent.tools.slice(0, 3).map((tool) => <span className="tag mono" key={tool}>{tool}</span>)}</div>
+                    <p>{agent.goal}</p><small>{dictionary.builder.plan.requestedCapabilities}</small><div className="tag-list">{agent.tools.slice(0, 3).map((tool) => <span className="tag mono" key={tool}>{tool}</span>)}</div>
                   </div>
                 ))}
               </div>
@@ -248,7 +267,7 @@ export function BuilderWorkbench({
                 {blueprint.workflow.steps.map((step, index) => (
                   <div className="workflow-step" key={step.id}>
                     <span className="workflow-step-index">{index + 1}</span><div><strong>{step.name}</strong><p>{step.description}</p></div>
-                    <span className={`status-pill ${step.approval === "none" ? "status-success" : "status-warning"}`}><span />{step.approval === "none" ? dictionary.common.status.approved : dictionary.common.status.waitingApproval}</span>
+                    <span className={`status-pill ${step.approval === "none" ? "status-info" : "status-warning"}`}><span />{step.approval === "none" ? dictionary.builder.plan.noApprovalRequired : dictionary.common.status.waitingApproval}</span>
                   </div>
                 ))}
               </div>
@@ -260,17 +279,16 @@ export function BuilderWorkbench({
           <>
             <BuilderHeading eyebrow={dictionary.builder.build.eyebrow} title={dictionary.builder.build.title} body={dictionary.builder.build.body} />
             <div className="builder-card">
-              <div className="brief-section-head"><h3>{dictionary.builder.build.progress}</h3><strong className="mono">{buildProgress}%</strong></div>
-              <div role="progressbar" aria-label={dictionary.builder.build.progress} aria-valuemin={0} aria-valuemax={100} aria-valuenow={buildProgress} style={{ height: 8, margin: "16px 0 24px", overflow: "hidden", borderRadius: 99, background: "#dedbd1" }}><div aria-hidden="true" style={{ width: `${buildProgress}%`, height: "100%", background: "var(--evergreen)", transition: "width .35s ease" }} /></div>
-              <div className="workflow-list">
-                {blueprint.workflow.steps.map((step, index) => {
-                  const threshold = ((index + 1) / blueprint.workflow.steps.length) * 100;
-                  const complete = buildProgress >= threshold;
-                  const active = !complete && buildProgress >= threshold - 30;
-                  return <div className="workflow-step" key={step.id}><span className="workflow-step-index">{complete ? <Check size={12} /> : active ? <LoaderCircle size={12} className="spin" /> : index + 1}</span><div><strong>{step.name}</strong><p>{complete ? dictionary.common.status.completed : active ? dictionary.builder.build.currentTask : dictionary.common.status.queued}</p></div><span className={`status-pill ${complete ? "status-success" : active ? "status-info" : ""}`}><span />{complete ? dictionary.common.status.completed : active ? dictionary.common.status.building : dictionary.common.status.queued}</span></div>;
-                })}
+              <div className="metric-strip" style={{ marginTop: 0 }}>
+                <div className="metric-cell"><small>{dictionary.builder.build.agents}</small><strong>{blueprint.agents.length}</strong><span>{dictionary.builder.build.definitionReady}</span></div>
+                <div className="metric-cell"><small>{dictionary.builder.build.workflowSteps}</small><strong>{blueprint.workflow.steps.length}</strong><span>{dictionary.builder.build.definitionReady}</span></div>
+                <div className="metric-cell"><small>{dictionary.builder.build.tests}</small><strong>{blueprint.acceptanceTests.length}</strong><span>{dictionary.builder.test.planned}</span></div>
+                <div className="metric-cell"><small>{dictionary.builder.plan.approvalGates}</small><strong>{blueprint.workflow.steps.filter((step) => step.approval !== "none").length}</strong><span>{dictionary.builder.build.definitionReady}</span></div>
               </div>
-              {buildProgress >= 100 ? <div className="form-success" role="status"><CheckCircle2 size={15} aria-hidden="true" /> {dictionary.builder.build.completed}</div> : null}
+              <div className="workflow-list">
+                {blueprint.workflow.steps.map((step, index) => <div className="workflow-step" key={step.id}><span className="workflow-step-index">{index + 1}</span><div><strong>{step.name}</strong><p>{step.description}</p></div><span className="status-pill status-info"><span />{dictionary.builder.build.definitionReady}</span></div>)}
+              </div>
+              <div className="form-success" role="status"><Check size={15} aria-hidden="true" /> {dictionary.builder.build.executionPending}</div>
             </div>
           </>
         ) : null}
@@ -279,8 +297,8 @@ export function BuilderWorkbench({
           <>
             <BuilderHeading eyebrow={dictionary.builder.test.eyebrow} title={dictionary.builder.test.title} body={dictionary.builder.test.body} />
             <div className="builder-card">
-              <div className="metric-strip" style={{ marginTop: 0 }}><div className="metric-cell"><small>{dictionary.builder.test.passed}</small><strong>{blueprint.acceptanceTests.length}</strong><span>100%</span></div><div className="metric-cell"><small>{dictionary.builder.test.failed}</small><strong>0</strong><span>0%</span></div><div className="metric-cell"><small>{dictionary.builder.test.coverage}</small><strong>100%</strong><span>{dictionary.common.status.readyForReview}</span></div><div className="metric-cell"><small>{dictionary.common.labels.duration}</small><strong>38s</strong><span>{dictionary.marketing.transformation.sandbox}</span></div></div>
-              <div className="workflow-list">{blueprint.acceptanceTests.map((test) => <div className="workflow-step" key={test}><span className="workflow-step-index" style={{ background: "var(--acid)" }}><Check size={12} /></span><div><strong>{test}</strong><p>{dictionary.builder.test.actual}: {dictionary.builder.test.passed}</p></div><span className="status-pill status-success"><span />{dictionary.builder.test.passed}</span></div>)}</div>
+              <div className="metric-strip" style={{ marginTop: 0 }}><div className="metric-cell"><small>{dictionary.builder.test.cases}</small><strong>{blueprint.acceptanceTests.length}</strong><span>{dictionary.builder.test.planned}</span></div><div className="metric-cell"><small>{dictionary.builder.test.executed}</small><strong>—</strong><span>{dictionary.builder.test.notRun}</span></div><div className="metric-cell"><small>{dictionary.builder.test.result}</small><strong>—</strong><span>{dictionary.builder.test.notRun}</span></div><div className="metric-cell"><small>{dictionary.common.labels.duration}</small><strong>—</strong><span>{dictionary.builder.test.notRun}</span></div></div>
+              <div className="workflow-list">{blueprint.acceptanceTests.map((test, index) => <div className="workflow-step" key={test}><span className="workflow-step-index">{index + 1}</span><div><strong>{test}</strong><p>{dictionary.builder.test.executionNotice}</p></div><span className="status-pill"><span />{dictionary.builder.test.notRun}</span></div>)}</div>
             </div>
           </>
         ) : null}
@@ -290,14 +308,20 @@ export function BuilderWorkbench({
             <BuilderHeading eyebrow={dictionary.builder.deploy.eyebrow} title={dictionary.builder.deploy.title} body={dictionary.builder.deploy.body} />
             <div className="builder-card">
               <div className="form-grid">
-                <div className="form-group"><label className="field-label" htmlFor="deploy-environment">{dictionary.builder.deploy.environment}</label><select id="deploy-environment" className="select-field" defaultValue="sandbox"><option value="sandbox">{dictionary.marketing.transformation.sandbox}</option><option value="production">{dictionary.common.status.live}</option></select></div>
-                <div className="form-group"><label className="field-label" htmlFor="deploy-trigger">{dictionary.builder.deploy.trigger}</label><select id="deploy-trigger" className="select-field" value={deploymentTrigger} onChange={(event) => setDeploymentTrigger(event.target.value as "manual" | "schedule" | "webhook")}><option value="manual">{dictionary.builder.deploy.manual}</option><option value="schedule">{dictionary.builder.deploy.schedule}</option><option value="webhook">{dictionary.builder.deploy.webhook}</option></select></div>
-                <div className="form-group"><label className="field-label" htmlFor="deploy-budget">{dictionary.builder.deploy.budget}</label><input id="deploy-budget" className="text-field" defaultValue="$5.00" /></div>
-                <div className="form-group"><label className="field-label" htmlFor="deploy-concurrency">{dictionary.builder.deploy.concurrency}</label><input id="deploy-concurrency" className="text-field" type="number" min="1" defaultValue="2" /></div>
+                <div className="form-group"><span className="field-label">{dictionary.builder.deploy.environment}</span><div className="summary-row"><span>{dictionary.builder.deploy.sandboxOnly}</span><strong>{dictionary.common.labels.sandbox}</strong></div></div>
+                <div className="form-group">
+                  <label className="field-label" htmlFor="deploy-trigger">{dictionary.builder.deploy.trigger}</label>
+                  <select id="deploy-trigger" className="select-field" value={deploymentTrigger} disabled={Boolean(createdProject)} aria-describedby="deploy-trigger-notice" onChange={(event) => setDeploymentTrigger(event.target.value as "manual" | "schedule" | "webhook")}>
+                    <option value="manual">{dictionary.builder.deploy.manual}</option>
+                    <option value="schedule" disabled>{dictionary.builder.deploy.schedulePlanned}</option>
+                    <option value="webhook" disabled>{dictionary.builder.deploy.webhookPlanned}</option>
+                  </select>
+                  <small id="deploy-trigger-notice">{dictionary.builder.deploy.triggerNotice}</small>
+                </div>
               </div>
               <div className="approval-detail" style={{ marginTop: 22, boxShadow: "none" }}><div className="approval-detail-kicker"><ShieldCheck size={15} />{dictionary.builder.deploy.approvalPolicy}</div><h2>{blueprint.brief.approvalPolicy}</h2><p>{dictionary.builder.deploy.liveWarning}</p></div>
               {error ? <div className="form-error" role="alert">{error}</div> : null}
-              {createdProjectId ? <div className="form-success" role="status">{dictionary.common.status.completed}</div> : null}
+              {createdProject ? <div className="form-success" role="status"><Check size={15} aria-hidden="true" />{dictionary.builder.deploy.projectReady}</div> : null}
             </div>
           </>
         ) : null}
@@ -306,12 +330,12 @@ export function BuilderWorkbench({
           <button type="button" className="button button-ghost" disabled={stage === 0 || loading} onClick={() => setStage((value) => Math.max(0, value - 1))}><ArrowLeft size={15} />{dictionary.common.actions.back}</button>
           <div className="builder-actions-right">
             {stage < 6 ? (
-              <button type="button" className="button button-dark" onClick={advance} disabled={loading || (stage === 4 && buildProgress < 100)}>
-                {loading ? <LoaderCircle size={16} className="spin" /> : stage === 0 ? <WandSparkles size={16} /> : stage === 3 ? <Play size={16} /> : <ArrowRight size={16} />}
-                {stage === 0 ? dictionary.builder.describe.submit : stage === 2 ? dictionary.builder.brief.approve : stage === 3 ? dictionary.builder.plan.approveAndBuild : stage === 5 ? dictionary.builder.test.approveResults : dictionary.common.actions.continue}
+              <button type="button" className="button button-dark" onClick={advance} disabled={loading}>
+                {loading ? <LoaderCircle size={16} className="spin" /> : stage === 0 ? <WandSparkles size={16} /> : stage === 3 ? <Check size={16} /> : <ArrowRight size={16} />}
+                {stage === 0 ? dictionary.builder.describe.submit : stage === 2 ? dictionary.builder.brief.approve : stage === 3 ? dictionary.builder.plan.approveAndBuild : stage === 5 ? dictionary.builder.test.reviewPlan : dictionary.common.actions.continue}
               </button>
             ) : (
-              <button type="button" className="button button-acid" onClick={() => void createProject()} disabled={loading}>{loading ? <LoaderCircle size={16} className="spin" /> : <Sparkles size={16} />}{dictionary.builder.deploy.deploySandbox}</button>
+              <button type="button" className="button button-acid" onClick={() => void createProjectAndQueueRun()} disabled={loading}>{loading ? <LoaderCircle size={16} className="spin" /> : <Sparkles size={16} />}{createdProject ? dictionary.builder.deploy.retryQueueSandbox : dictionary.builder.deploy.queueSandbox}</button>
             )}
           </div>
         </div>

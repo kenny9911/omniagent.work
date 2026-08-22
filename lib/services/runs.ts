@@ -168,7 +168,7 @@ export function createRun(context: TenantContext, input: CreateRunInput) {
 }
 
 export function decideApproval(context: TenantContext, approvalId: string, input: ApprovalDecisionInput) {
-  if (context.role === "viewer") throw new HttpError(403, "Your role cannot approve actions", "INSUFFICIENT_ROLE");
+  if (context.role === "viewer") throw new HttpError(403, "Your role cannot resolve artifact reviews", "INSUFFICIENT_ROLE");
   const database = getDatabase();
   const now = new Date().toISOString();
 
@@ -190,21 +190,39 @@ export function decideApproval(context: TenantContext, approvalId: string, input
     appendRunEvent(row.run_id, {
       type: `approval.${input.decision}`,
       source: "Human reviewer",
-      message: input.decision === "approved" ? "Action approved once" : "Action rejected",
-      payload: { approvalId, note: input.note },
+      message: input.decision === "approved"
+        ? "Prepared artifact accepted; the run closed without external execution"
+        : "Prepared artifact rejected; the run closed without external execution",
+      payload: {
+        approvalId,
+        note: input.note,
+        decisionScope: "prepared_artifact",
+        externalActionPerformed: false,
+      },
       createdAt: now,
     }, { database });
     const updatedRun = database.prepare(
       `UPDATE runs
-       SET status = ?, completed_at = ?, updated_at = ?,
+       SET status = ?, execution_phase = ?, completed_at = ?, updated_at = ?,
            worker_id = NULL, lease_token = NULL, lease_expires_at = NULL, heartbeat_at = NULL
        WHERE id = ? AND status = 'waiting_approval'`,
-    ).run(input.decision === "approved" ? "completed" : "cancelled", now, now, row.run_id);
+    ).run(
+      input.decision === "approved" ? "completed" : "cancelled",
+      input.decision === "approved" ? "artifact_accepted" : "artifact_rejected",
+      now,
+      now,
+      row.run_id,
+    );
     if (updatedRun.changes !== 1) {
       throw new HttpError(409, "The run approval state changed", "STALE_APPROVAL_RUN");
     }
     database.prepare("INSERT INTO audit_logs (id, organization_id, actor_id, action, target_type, target_id, metadata_json, ip_address, created_at) VALUES (?, ?, ?, ?, 'approval', ?, ?, ?, ?)")
-      .run(crypto.randomUUID(), context.organizationId, context.actorId, `approval.${input.decision}`, approvalId, JSON.stringify({ runId: row.run_id, note: input.note }), context.ipAddress ?? null, now);
+      .run(crypto.randomUUID(), context.organizationId, context.actorId, `approval.${input.decision}`, approvalId, JSON.stringify({
+        runId: row.run_id,
+        note: input.note,
+        decisionScope: "prepared_artifact",
+        externalActionPerformed: false,
+      }), context.ipAddress ?? null, now);
     return row.run_id;
   }).immediate();
   return getRun(context, runId);

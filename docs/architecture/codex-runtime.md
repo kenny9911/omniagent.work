@@ -33,7 +33,7 @@ OmniAgent.Work owns:
 - authentication, tenants, billing, policy, orchestration, durable run records, and the user experience;
 - the stable `Omni*` runtime types and normalized events;
 - explicit runtime selection, process lifecycle, request correlation, backpressure, timeouts, and failure handling;
-- approval presentation and authorization; Codex never decides who may approve for an Omni tenant;
+- artifact-review presentation and reviewer authorization; Codex never decides who may accept or reject an artifact for an Omni tenant, and that decision does not authorize external execution;
 - execution-host isolation, workspace mounts, credentials, egress, quotas, observability, rollout, and rollback.
 
 Only `lib/codex/**` may know either of these upstream surfaces:
@@ -43,6 +43,8 @@ Only `lib/codex/**` may know either of these upstream surfaces:
 - the location or invocation of the `@openai/codex` executable.
 
 Generated OpenAI types must not leak into domain records, API responses, queues, or UI props. If the upstream schema changes, adapt it once inside this directory.
+
+The current workflow gate is an artifact-review decision, not an action authorization. The worker prepares a result and stops. Accepting the result records human sign-off and closes the run with `execution_phase=artifact_accepted`; rejection closes it with `execution_phase=artifact_rejected`. Both paths record `externalActionPerformed=false`. No connector executor is called, and this decision must never be reused as authority for an external side effect. A future connector must define a separate, action-scoped approval and idempotent execution contract.
 
 ## Runtime topology
 
